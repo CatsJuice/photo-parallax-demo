@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# Local Python environments
+.venv*/
+
+# Local model/runtime assets
+/public/ort/
+/public/vtvlab/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

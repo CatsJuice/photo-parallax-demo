@@ -1,6 +1,6 @@
 import { type CSSProperties, type ChangeEvent, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DepthMeshViewer } from './DepthMeshViewer'
-import { detectFaceMotion, getFaceDetector } from './lib/faceTracker'
+import { detectFaceMotion, getFaceDetector, resetFaceTracker } from './lib/faceTracker'
 import {
   type GeneratedPhoto,
   type PhotoResourceStatus,
@@ -17,6 +17,24 @@ import './App.css'
 type MotionVector = {
   x: number
   y: number
+}
+
+type DebugFace = {
+  box: {
+    x: number
+    y: number
+    width: number
+    height: number
+  }
+  keypoints: Array<{
+    x: number
+    y: number
+    label?: string
+  }>
+  source: string
+  confidence: number
+  videoWidth: number
+  videoHeight: number
 }
 
 type ViewControlMode = 'manual' | 'camera'
@@ -80,6 +98,7 @@ function App() {
   const [selectedCameraId, setSelectedCameraId] = useState('')
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle')
   const [cameraError, setCameraError] = useState('')
+  const [debugFace, setDebugFace] = useState<DebugFace | null>(null)
   const urlsRef = useRef<string[]>([])
   const jobRef = useRef(0)
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null)
@@ -96,6 +115,7 @@ function App() {
     return Boolean(navigator.mediaDevices?.getUserMedia)
   }, [])
   const browserSupportNotice = useMemo(() => getBrowserSupportNotice(), [])
+  const debugEnabled = useMemo(() => isDebugEnabled(), [])
   const canProcessPhoto = !browserSupportNotice
 
   const revokeGeneratedUrls = useCallback(() => {
@@ -165,6 +185,8 @@ function App() {
     if (cameraVideoRef.current) {
       cameraVideoRef.current.srcObject = null
     }
+
+    resetFaceTracker()
   }, [])
 
   const setCameraStatusStable = useCallback((status: CameraStatus) => {
@@ -231,7 +253,9 @@ function App() {
   }, [revokeGeneratedUrls, stopCamera])
 
   useEffect(() => {
-    if (viewControlMode !== 'camera' || !photo) {
+    const shouldRunCamera = Boolean(photo && (viewControlMode === 'camera' || debugEnabled))
+
+    if (!shouldRunCamera) {
       stopCamera()
       cameraMotionRef.current = { x: 0, y: 0 }
 
@@ -295,7 +319,21 @@ function App() {
           const nextMotion = interpolateMotion(cameraMotionRef.current, target, amount)
 
           cameraMotionRef.current = nextMotion
-          setMotion(nextMotion)
+          setDebugFace(faceMotion
+              ? {
+                  box: faceMotion.box,
+                  keypoints: faceMotion.keypoints,
+                  source: faceMotion.source,
+                  confidence: faceMotion.confidence,
+                  videoWidth: faceMotion.videoWidth,
+                  videoHeight: faceMotion.videoHeight,
+                }
+            : null)
+
+          if (viewControlMode === 'camera') {
+            setMotion(nextMotion)
+          }
+
           setCameraStatusStable(faceMotion ? 'tracking' : 'searching')
           cameraFrameRef.current = window.requestAnimationFrame(trackFace)
         }
@@ -317,8 +355,10 @@ function App() {
     return () => {
       cancelled = true
       stopCamera()
+      setDebugFace(null)
     }
   }, [
+    debugEnabled,
     hasCameraSupport,
     photo,
     refreshCameraDevices,
@@ -525,9 +565,21 @@ function App() {
         '--photo-ratio-number': photo.width / photo.height,
       } as CSSProperties)
     : undefined
+  const debugCameraStyle = debugFace
+    ? ({
+        '--debug-camera-ratio': `${debugFace.videoWidth} / ${debugFace.videoHeight}`,
+      } as CSSProperties)
+    : undefined
 
   const diagnostics = photo?.diagnostics
   const cameraStatusText = buildCameraStatusText(cameraStatus, cameraError)
+  const debugCameraStatus = hasCameraSupport ? cameraStatus : 'unsupported'
+  const debugCameraStatusText = hasCameraSupport ? cameraStatusText : 'Camera unavailable'
+  const debugCameraMetaText = !hasCameraSupport
+    ? 'This browser does not expose getUserMedia.'
+    : debugFace
+      ? `${debugFace.videoWidth}x${debugFace.videoHeight} · ${debugFace.source} · x ${debugFace.box.x.toFixed(2)} · y ${debugFace.box.y.toFixed(2)} · kp ${debugFace.keypoints.length}`
+      : 'Waiting for MediaPipe detection output'
   const noticeText = error || browserSupportNotice
   const activeDownloadProgress = resourceProgress ?? getUploadDownloadProgress(progress, resourceStatus)
   const uploadBusy = Boolean(progress || resourceProgress)
@@ -537,18 +589,68 @@ function App() {
     ? buildResourceProgressText(activeDownloadProgress, downloadElapsedMs)
     : buildResourceDetailText(resourceStatus)
   const resourceButtonText = resourceStatus?.allCached ? 'Cached' : uploadBusy ? 'Downloading' : 'Download'
+  const appClassName = [
+    'app',
+    photo ? 'appActive' : '',
+    photo && debugEnabled ? 'appDebug' : '',
+  ].filter(Boolean).join(' ')
 
   return (
-    <main className={photo ? 'app appActive' : 'app'} onPointerMove={handlePointerMove} onPointerLeave={resetPointerMotion}>
+    <main className={appClassName} onPointerMove={handlePointerMove} onPointerLeave={resetPointerMotion}>
       {photo ? (
         <>
-          <section className="stage" aria-label="Photo parallax preview">
-            <div className="scene" style={sceneStyle}>
-              {photo.depth?.data ? <DepthMeshViewer photo={photo} motion={motion} strength={parallaxStrength} /> : null}
-            </div>
+          <section className={debugEnabled ? 'stage stageDebug' : 'stage'} aria-label="Photo parallax preview">
+            {debugEnabled ? (
+              <>
+                <div className="debugPreviewPane">
+                  <div className="scene" style={sceneStyle}>
+                    {photo.depth?.data ? <DepthMeshViewer photo={photo} motion={motion} strength={parallaxStrength} /> : null}
+                  </div>
+                </div>
+                <div className="debugCameraPane">
+                  <div className="debugPanelHeader">
+                    <span>Camera debug</span>
+                    <span className={`debugCameraStatus debugCameraStatus-${debugCameraStatus}`}>{debugCameraStatusText}</span>
+                  </div>
+                  <div className="debugCameraSurface" style={debugCameraStyle}>
+                    <video ref={cameraVideoRef} className="cameraVideo cameraVideoDebug" muted playsInline />
+                    {debugFace ? (
+                      <span
+                        className="debugFaceBox"
+                        style={{
+                          left: `${debugFace.box.x * 100}%`,
+                          top: `${debugFace.box.y * 100}%`,
+                          width: `${debugFace.box.width * 100}%`,
+                          height: `${debugFace.box.height * 100}%`,
+                        }}
+                      >
+                        <span>{Math.round(debugFace.confidence * 100)}%</span>
+                      </span>
+                    ) : (
+                      <span className="debugCameraEmpty">No face box</span>
+                    )}
+                    {debugFace?.keypoints.map((keypoint, index) => (
+                      <span
+                        key={`${keypoint.label ?? 'point'}-${index}`}
+                        className="debugFacePoint"
+                        style={{
+                          left: `${keypoint.x * 100}%`,
+                          top: `${keypoint.y * 100}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="debugCameraMeta">{debugCameraMetaText}</div>
+                </div>
+              </>
+            ) : (
+              <div className="scene" style={sceneStyle}>
+                {photo.depth?.data ? <DepthMeshViewer photo={photo} motion={motion} strength={parallaxStrength} /> : null}
+              </div>
+            )}
           </section>
 
-          <video ref={cameraVideoRef} className="cameraVideo" muted playsInline />
+          {debugEnabled ? null : <video ref={cameraVideoRef} className="cameraVideo" muted playsInline />}
 
           <div className="toolbar">
             <label className={canProcessPhoto ? 'uploadButton' : 'uploadButton uploadButtonDisabled'} aria-disabled={!canProcessPhoto}>
@@ -630,7 +732,7 @@ function App() {
             onDrop={handleUploadDrop}
           >
             <input type="file" accept="image/*" disabled={!canProcessPhoto || uploadBusy} onChange={handleFileChange} />
-            <span className="uploadDropzoneIcon" aria-hidden="true">+</span>
+            <span className="uploadDropzoneIcon" aria-hidden="true" />
             <span className="uploadDropzoneCopy">
               <span className="uploadDropzoneTitle">Upload image</span>
               <span className="uploadDropzoneHint">Drop a photo here or click to browse</span>
@@ -958,6 +1060,14 @@ function getBrowserSupportNotice(): string {
   }
 
   return ''
+}
+
+function isDebugEnabled(): boolean {
+  if (typeof window === 'undefined') {
+    return false
+  }
+
+  return new URLSearchParams(window.location.search).get('debug') === 'true'
 }
 
 function getProcessingErrorMessage(value: unknown): string {

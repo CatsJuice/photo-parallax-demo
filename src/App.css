@@ -7,6 +7,10 @@
   touch-action: none;
 }
 
+.appDebug {
+  overflow: hidden;
+}
+
 .uploadOnly {
   min-height: 100svh;
   display: grid;
@@ -53,16 +57,29 @@
 }
 
 .uploadDropzoneIcon {
+  position: relative;
   width: 44px;
   height: 44px;
   border-radius: 999px;
-  display: grid;
-  place-items: center;
-  color: #101217;
+  display: block;
   background: #f8fafc;
-  font-size: 30px;
-  font-weight: 500;
-  line-height: 1;
+}
+
+.uploadDropzoneIcon::before,
+.uploadDropzoneIcon::after {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 2px;
+  border-radius: 999px;
+  background: #101217;
+  content: "";
+  transform: translate(-50%, -50%);
+}
+
+.uploadDropzoneIcon::after {
+  transform: translate(-50%, -50%) rotate(90deg);
 }
 
 .uploadDropzoneCopy {
@@ -474,6 +491,19 @@
   background: #0b0d10;
 }
 
+.stageDebug {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  align-items: center;
+  justify-items: stretch;
+  gap: 16px;
+  padding:
+    max(46px, calc(16px + env(safe-area-inset-top)))
+    max(18px, env(safe-area-inset-right))
+    max(84px, calc(18px + env(safe-area-inset-bottom)))
+    max(18px, env(safe-area-inset-left));
+  perspective: none;
+}
+
 .scene {
   position: relative;
   height: min(86svh, calc(92vw / var(--photo-ratio-number)));
@@ -481,6 +511,130 @@
   overflow: hidden;
   background: #050607;
   transform-style: preserve-3d;
+}
+
+.debugPreviewPane {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+
+.stageDebug .scene {
+  width: min(100%, calc(82svh * var(--photo-ratio-number)));
+  height: auto;
+  max-height: 82svh;
+}
+
+.debugCameraPane {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  align-self: center;
+}
+
+.debugPanelHeader {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(248, 250, 252, 0.82);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.debugCameraStatus {
+  color: rgba(248, 250, 252, 0.58);
+}
+
+.debugCameraStatus-tracking {
+  color: #bbf7d0;
+}
+
+.debugCameraStatus-blocked,
+.debugCameraStatus-error,
+.debugCameraStatus-unsupported {
+  color: #fecaca;
+}
+
+.debugCameraSurface {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--debug-camera-ratio, 4 / 3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #050607;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+}
+
+.debugCameraSurface .cameraVideoDebug {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.debugFaceBox {
+  position: absolute;
+  border: 2px solid #bbf7d0;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px rgba(5, 6, 7, 0.72),
+    0 0 22px rgba(187, 247, 208, 0.26);
+  pointer-events: none;
+}
+
+.debugFaceBox span {
+  position: absolute;
+  left: -2px;
+  top: -24px;
+  min-width: 42px;
+  border-radius: 999px;
+  padding: 3px 7px;
+  color: #101217;
+  background: #bbf7d0;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.debugFacePoint {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #101217;
+  border-radius: 999px;
+  background: #facc15;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.5);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.debugCameraEmpty {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: rgba(248, 250, 252, 0.68);
+  background: rgba(16, 18, 23, 0.74);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.debugCameraMeta {
+  min-width: 0;
+  overflow: hidden;
+  color: rgba(248, 250, 252, 0.52);
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meshViewer,
@@ -572,6 +726,25 @@
     align-items: flex-start;
     flex-direction: column;
     gap: 4px;
+  }
+}
+
+@media (max-width: 880px) {
+  .stageDebug {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-content: center;
+    padding-top: max(42px, calc(12px + env(safe-area-inset-top)));
+  }
+
+  .stageDebug .scene {
+    width: min(100%, calc(56svh * var(--photo-ratio-number)));
+    max-height: 56svh;
+  }
+
+  .debugCameraPane {
+    width: min(100%, 420px);
+    justify-self: center;
   }
 }
 
