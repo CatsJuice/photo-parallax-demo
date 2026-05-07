@@ -54,7 +54,7 @@ type TemplateImage = {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
-const CAMERA_TRACK_INTERVAL_MS = 96
+const CAMERA_TRACK_INTERVAL_MS = 84
 const CAMERA_SEARCH_INTERVAL_MS = 150
 const DEBUG_FACE_INTERVAL_MS = 120
 const CONTROL_MODE_LABELS: Record<ViewControlMode, string> = {
@@ -327,7 +327,7 @@ function App() {
             const faceMotion = detectFaceMotion(detector, video)
 
             if (faceMotion) {
-              const nextMotion = interpolateMotion(cameraMotionRef.current, { x: faceMotion.x, y: faceMotion.y }, 0.34)
+              const nextMotion = { x: faceMotion.x, y: faceMotion.y }
 
               cameraMotionRef.current = nextMotion
 
@@ -1008,13 +1008,6 @@ function buildCameraConstraints(deviceId: string): MediaStreamConstraints {
 function stopMediaStream(stream: MediaStream) {
   for (const track of stream.getTracks()) {
     track.stop()
-  }
-}
-
-function interpolateMotion(current: MotionVector, target: MotionVector, amount: number): MotionVector {
-  return {
-    x: current.x + (target.x - current.x) * amount,
-    y: current.y + (target.y - current.y) * amount,
   }
 }
 

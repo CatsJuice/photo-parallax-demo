@@ -401,7 +401,7 @@ function smoothFaceMotion(candidate: FaceMotion, timestamp: number): FaceMotion 
     return candidate
   }
 
-  const amount = 0.38
+  const amount = getFaceSmoothingAmount(lastAcceptedFace.box, candidate.box)
   const box = interpolateBox(lastAcceptedFace.box, candidate.box, amount)
   const centerX = box.x + box.width * 0.5
   const centerY = box.y + box.height * 0.5
@@ -422,6 +422,16 @@ function interpolateBox(current: NormalizedBox, target: NormalizedBox, amount: n
     width: current.width + (target.width - current.width) * amount,
     height: current.height + (target.height - current.height) * amount,
   }
+}
+
+function getFaceSmoothingAmount(current: NormalizedBox, target: NormalizedBox): number {
+  const currentCenterX = current.x + current.width * 0.5
+  const currentCenterY = current.y + current.height * 0.5
+  const targetCenterX = target.x + target.width * 0.5
+  const targetCenterY = target.y + target.height * 0.5
+  const distance = Math.hypot(targetCenterX - currentCenterX, targetCenterY - currentCenterY)
+
+  return clampNumber(0.5 + distance * 1.35, 0.5, 0.74)
 }
 
 function normalizeFaceKeypoints(keypoints: Detection['keypoints']): FaceKeypoint[] {

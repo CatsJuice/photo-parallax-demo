@@ -115,7 +115,11 @@ export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProp
     resize()
 
     const render = () => {
-      const currentMotion = interpolateMotion(renderedMotionRef.current, motionRef.current, 0.16)
+      const currentMotion = interpolateMotion(
+        renderedMotionRef.current,
+        motionRef.current,
+        getMotionInterpolationAmount(renderedMotionRef.current, motionRef.current),
+      )
       const currentStrength = strengthRef.current
       const aspect = photo.width / photo.height
       const motionScale = 0.48 + currentStrength * 0.46
@@ -275,4 +279,10 @@ function interpolateMotion(current: MotionVector, target: MotionVector, amount: 
     x: lerp(current.x, target.x, amount),
     y: lerp(current.y, target.y, amount),
   }
+}
+
+function getMotionInterpolationAmount(current: MotionVector, target: MotionVector): number {
+  const distance = Math.hypot(target.x - current.x, target.y - current.y)
+
+  return Math.min(0.42, Math.max(0.22, 0.2 + distance * 0.38))
 }
