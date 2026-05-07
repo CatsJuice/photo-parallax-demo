@@ -26,6 +26,7 @@ const CAMERA_Z = 2.04
 export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const motionRef = useRef(motion)
+  const renderedMotionRef = useRef(motion)
   const strengthRef = useRef(strength)
   const frameRef = useRef<number | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
@@ -114,11 +115,12 @@ export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProp
     resize()
 
     const render = () => {
-      const currentMotion = motionRef.current
+      const currentMotion = interpolateMotion(renderedMotionRef.current, motionRef.current, 0.16)
       const currentStrength = strengthRef.current
       const aspect = photo.width / photo.height
       const motionScale = 0.48 + currentStrength * 0.46
 
+      renderedMotionRef.current = currentMotion
       camera.position.set(currentMotion.x * 0.34 * motionScale, currentMotion.y * -0.25 * motionScale, CAMERA_Z)
       camera.rotation.set(currentMotion.y * -0.052 * motionScale, currentMotion.x * 0.066 * motionScale, 0)
       camera.lookAt(currentMotion.x * -0.07 * motionScale, currentMotion.y * 0.06 * motionScale, 0)
@@ -266,4 +268,11 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 
 function lerp(start: number, end: number, amount: number): number {
   return start + (end - start) * amount
+}
+
+function interpolateMotion(current: MotionVector, target: MotionVector, amount: number): MotionVector {
+  return {
+    x: lerp(current.x, target.x, amount),
+    y: lerp(current.y, target.y, amount),
+  }
 }

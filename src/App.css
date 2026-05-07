@@ -3,7 +3,7 @@
   min-height: 100svh;
   overflow: hidden;
   color: #f8fafc;
-  background: #0b0d10;
+  background: #050607;
   touch-action: none;
 }
 
@@ -488,7 +488,7 @@
   display: grid;
   place-items: center;
   perspective: 1400px;
-  background: #0b0d10;
+  background: #050607;
 }
 
 .stageDebug {

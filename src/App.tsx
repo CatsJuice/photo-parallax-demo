@@ -54,6 +54,9 @@ type TemplateImage = {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
+const CAMERA_TRACK_INTERVAL_MS = 96
+const CAMERA_SEARCH_INTERVAL_MS = 150
+const DEBUG_FACE_INTERVAL_MS = 120
 const CONTROL_MODE_LABELS: Record<ViewControlMode, string> = {
   manual: 'Manual',
   camera: 'Camera',
@@ -307,34 +310,49 @@ function App() {
 
         cameraMotionRef.current = { x: 0, y: 0 }
         setCameraStatusStable('searching')
+        let lastDetectionAt = 0
+        let lastDebugFaceAt = 0
 
-        const trackFace = () => {
+        const trackFace = (timestamp: number) => {
           if (cancelled) {
             return
           }
 
-          const faceMotion = detectFaceMotion(detector, video)
-          const target = faceMotion ? { x: faceMotion.x, y: faceMotion.y } : { x: 0, y: 0 }
-          const amount = faceMotion ? 0.24 : 0.08
-          const nextMotion = interpolateMotion(cameraMotionRef.current, target, amount)
+          const detectionInterval = cameraStatusRef.current === 'tracking'
+            ? CAMERA_TRACK_INTERVAL_MS
+            : CAMERA_SEARCH_INTERVAL_MS
 
-          cameraMotionRef.current = nextMotion
-          setDebugFace(faceMotion
-              ? {
-                  box: faceMotion.box,
-                  keypoints: faceMotion.keypoints,
-                  source: faceMotion.source,
-                  confidence: faceMotion.confidence,
-                  videoWidth: faceMotion.videoWidth,
-                  videoHeight: faceMotion.videoHeight,
-                }
-            : null)
+          if (timestamp - lastDetectionAt >= detectionInterval) {
+            lastDetectionAt = timestamp
+            const faceMotion = detectFaceMotion(detector, video)
 
-          if (viewControlMode === 'camera') {
-            setMotion(nextMotion)
+            if (faceMotion) {
+              const nextMotion = interpolateMotion(cameraMotionRef.current, { x: faceMotion.x, y: faceMotion.y }, 0.34)
+
+              cameraMotionRef.current = nextMotion
+
+              if (viewControlMode === 'camera') {
+                setMotion(nextMotion)
+              }
+            }
+
+            if (debugEnabled && timestamp - lastDebugFaceAt >= DEBUG_FACE_INTERVAL_MS) {
+              lastDebugFaceAt = timestamp
+              setDebugFace(faceMotion
+                  ? {
+                      box: faceMotion.box,
+                      keypoints: faceMotion.keypoints,
+                      source: faceMotion.source,
+                      confidence: faceMotion.confidence,
+                      videoWidth: faceMotion.videoWidth,
+                      videoHeight: faceMotion.videoHeight,
+                    }
+                : null)
+            }
+
+            setCameraStatusStable(faceMotion ? 'tracking' : 'searching')
           }
 
-          setCameraStatusStable(faceMotion ? 'tracking' : 'searching')
           cameraFrameRef.current = window.requestAnimationFrame(trackFace)
         }
 
@@ -553,12 +571,6 @@ function App() {
     })
   }
 
-  const resetPointerMotion = () => {
-    if (viewControlMode === 'manual') {
-      setMotion({ x: 0, y: 0 })
-    }
-  }
-
   const sceneStyle = photo
     ? ({
         '--photo-ratio': `${photo.width} / ${photo.height}`,
@@ -596,7 +608,7 @@ function App() {
   ].filter(Boolean).join(' ')
 
   return (
-    <main className={appClassName} onPointerMove={handlePointerMove} onPointerLeave={resetPointerMotion}>
+    <main className={appClassName} onPointerMove={handlePointerMove}>
       {photo ? (
         <>
           <section className={debugEnabled ? 'stage stageDebug' : 'stage'} aria-label="Photo parallax preview">
@@ -978,7 +990,7 @@ function buildCameraConstraints(deviceId: string): MediaStreamConstraints {
   const video: MediaTrackConstraints = {
     width: { ideal: 640 },
     height: { ideal: 480 },
-    frameRate: { ideal: 24, max: 30 },
+    frameRate: { ideal: 15, max: 24 },
   }
 
   if (deviceId) {

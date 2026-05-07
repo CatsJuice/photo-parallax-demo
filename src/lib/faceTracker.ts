@@ -38,6 +38,7 @@ const WASM_ROOT = '/mediapipe/wasm'
 const MODEL_PATH = '/mediapipe/models/blaze_face_short_range.tflite'
 const FACE_MOTION_GAIN_X = 2.8
 const FACE_MOTION_GAIN_Y = 2.35
+const FACE_DETECTION_MAX_EDGE = 360
 const RECENT_FACE_MS = 900
 
 let detectorPromise: Promise<FaceDetector> | null = null
@@ -45,6 +46,8 @@ let cropCanvas: HTMLCanvasElement | null = null
 let cropContext: CanvasRenderingContext2D | null = null
 let lastAcceptedFace: FaceMotion | null = null
 let lastAcceptedAt = 0
+let searchRoiCursor = 0
+let trackMissCount = 0
 
 export async function getFaceDetector(): Promise<FaceDetector> {
   if (!detectorPromise) {
@@ -57,6 +60,8 @@ export async function getFaceDetector(): Promise<FaceDetector> {
 export function resetFaceTracker(): void {
   lastAcceptedFace = null
   lastAcceptedAt = 0
+  searchRoiCursor = 0
+  trackMissCount = 0
 }
 
 export function detectFaceMotion(detector: FaceDetector, video: HTMLVideoElement): FaceMotion | null {
@@ -118,17 +123,24 @@ function collectFaceCandidates(
   videoHeight: number,
   timestamp: number,
 ): FaceCandidate[] {
-  const candidates: FaceCandidate[] = []
+  const roi = pickDetectionRoi(buildDetectionRois(timestamp), timestamp)
 
-  for (const [index, roi] of buildDetectionRois(timestamp).entries()) {
-    const candidate = detectFaceCandidateInRoi(detector, video, roi, videoWidth, videoHeight, timestamp + index * 0.1)
-
-    if (candidate) {
-      candidates.push(candidate)
-    }
+  if (!roi) {
+    return []
   }
 
-  return candidates
+  const candidate = detectFaceCandidateInRoi(detector, video, roi, videoWidth, videoHeight, timestamp)
+
+  if (candidate) {
+    trackMissCount = 0
+    return [candidate]
+  }
+
+  if (lastAcceptedFace && timestamp - lastAcceptedAt < RECENT_FACE_MS) {
+    trackMissCount += 1
+  }
+
+  return []
 }
 
 function buildDetectionRois(timestamp: number): RegionOfInterest[] {
@@ -180,6 +192,25 @@ function dedupeRois(rois: RegionOfInterest[]): RegionOfInterest[] {
   return result
 }
 
+function pickDetectionRoi(rois: RegionOfInterest[], timestamp: number): RegionOfInterest | null {
+  if (rois.length === 0) {
+    return null
+  }
+
+  const hasRecentFace = Boolean(lastAcceptedFace && timestamp - lastAcceptedAt < RECENT_FACE_MS)
+
+  if (hasRecentFace && trackMissCount < 2) {
+    return rois[0]
+  }
+
+  const recoveryRois = hasRecentFace ? rois.slice(1) : rois
+  const searchRois = recoveryRois.length > 0 ? recoveryRois : rois
+  const roi = searchRois[searchRoiCursor % searchRois.length]
+  searchRoiCursor += 1
+
+  return roi
+}
+
 function getRoiDistance(first: RegionOfInterest, second: RegionOfInterest): number {
   return Math.abs(first.left - second.left)
     + Math.abs(first.top - second.top)
@@ -199,13 +230,16 @@ function detectFaceCandidateInRoi(
   const sourceY = Math.round(roi.top * videoHeight)
   const sourceWidth = Math.max(1, Math.round((roi.right - roi.left) * videoWidth))
   const sourceHeight = Math.max(1, Math.round((roi.bottom - roi.top) * videoHeight))
-  const context = getCropContext(sourceWidth, sourceHeight)
+  const detectionScale = Math.min(1, FACE_DETECTION_MAX_EDGE / Math.max(sourceWidth, sourceHeight))
+  const detectionWidth = Math.max(1, Math.round(sourceWidth * detectionScale))
+  const detectionHeight = Math.max(1, Math.round(sourceHeight * detectionScale))
+  const context = getCropContext(detectionWidth, detectionHeight)
 
   if (!context || !cropCanvas) {
     return null
   }
 
-  context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, sourceWidth, sourceHeight)
+  context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, detectionWidth, detectionHeight)
 
   const result = detector.detectForVideo(cropCanvas, timestamp)
   const detection = result.detections.reduce<Detection | null>((best, next) => {
@@ -224,7 +258,7 @@ function detectFaceCandidateInRoi(
     return null
   }
 
-  const cropBox = normalizeBoundingBox(detection.boundingBox, sourceWidth, sourceHeight)
+  const cropBox = normalizeBoundingBox(detection.boundingBox, detectionWidth, detectionHeight)
   const box = mapBoxFromRoi(cropBox, roi)
 
   if (!isPlausibleFaceBox(box)) {
@@ -259,11 +293,16 @@ function getCropContext(width: number, height: number): CanvasRenderingContext2D
 
   if (!cropCanvas) {
     cropCanvas = document.createElement('canvas')
-    cropContext = cropCanvas.getContext('2d', { willReadFrequently: true })
+    cropContext = cropCanvas.getContext('2d')
   }
 
-  cropCanvas.width = width
-  cropCanvas.height = height
+  if (cropCanvas.width !== width) {
+    cropCanvas.width = width
+  }
+
+  if (cropCanvas.height !== height) {
+    cropCanvas.height = height
+  }
 
   return cropContext
 }
