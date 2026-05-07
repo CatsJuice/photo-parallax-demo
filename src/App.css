@@ -12,15 +12,13 @@
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 16px;
-  padding: 24px;
+  gap: 18px;
+  padding: 24px 24px max(128px, calc(24px + env(safe-area-inset-bottom)));
 }
 
 .uploadDropzone,
 .uploadButton,
-.gyroButton,
 .strengthControl,
-.modeControl,
 .controlMode,
 .cameraSelectControl,
 .cameraStatus {
@@ -44,9 +42,44 @@
 }
 
 .uploadDropzone {
-  min-width: 190px;
-  padding: 0 28px;
+  width: min(560px, calc(100vw - 48px));
+  height: 178px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.34);
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
   font-size: 15px;
+  font-weight: 600;
+}
+
+.uploadDropzoneIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: #101217;
+  background: #f8fafc;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.uploadDropzoneCopy {
+  display: grid;
+  gap: 5px;
+  justify-items: center;
+  text-align: center;
+}
+
+.uploadDropzoneTitle {
+  font-size: 16px;
+  font-weight: 750;
+}
+
+.uploadDropzoneHint {
+  color: rgba(248, 250, 252, 0.58);
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -62,13 +95,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.gyroButton {
-  padding: 0 14px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .controlMode {
@@ -132,11 +158,6 @@
   accent-color: #f8fafc;
 }
 
-.modeControl {
-  padding: 4px;
-  gap: 2px;
-}
-
 .modeButton {
   height: 34px;
   border: 0;
@@ -157,9 +178,7 @@
 
 .uploadDropzone:hover,
 .uploadButton:hover,
-.gyroButton:hover,
 .strengthControl:hover,
-.modeControl:hover,
 .controlMode:hover,
 .cameraSelectControl:hover {
   border-color: rgba(255, 255, 255, 0.48);
@@ -167,9 +186,14 @@
   transform: translateY(-1px);
 }
 
+.uploadDropzoneActive {
+  border-color: rgba(187, 247, 208, 0.74);
+  background: rgba(22, 43, 34, 0.76);
+  transform: translateY(-1px);
+}
+
 .uploadDropzone:focus-within,
-.uploadButton:focus-within,
-.gyroButton:focus-visible {
+.uploadButton:focus-within {
   outline: 2px solid #f8fafc;
   outline-offset: 3px;
 }
@@ -183,25 +207,54 @@
   pointer-events: none;
 }
 
-.templateStrip {
-  position: fixed;
-  left: max(18px, env(safe-area-inset-left));
-  right: max(18px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  display: flex;
-  justify-content: center;
+.uploadDropzoneDisabled,
+.uploadButtonDisabled,
+.templateButton:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.uploadDropzoneDisabled:hover,
+.uploadButtonDisabled:hover,
+.templateButton:disabled:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(16, 18, 23, 0.78);
+  transform: none;
+}
+
+.demoGallery {
+  width: min(560px, calc(100vw - 48px));
+  display: grid;
   gap: 12px;
 }
 
+.demoGalleryTitle {
+  color: rgba(248, 250, 252, 0.62);
+  font-size: 12px;
+  font-weight: 750;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.templateStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .templateButton {
-  width: 74px;
-  height: 98px;
+  min-width: 0;
+  height: 126px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 8px;
   padding: 0;
   overflow: hidden;
+  display: grid;
+  align-content: stretch;
   background: rgba(16, 18, 23, 0.78);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
+  color: #f8fafc;
+  font: inherit;
   cursor: pointer;
   transition:
     border-color 160ms ease,
@@ -223,6 +276,155 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.resourceCaption {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 2;
+  width: min(720px, calc(100vw - 32px));
+  display: grid;
+  gap: 5px;
+  color: rgba(248, 250, 252, 0.52);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.resourceCaptionMain {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resourceCaptionMain span,
+.resourceCaptionDetail,
+.resourceCaptionError {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resourceDownloadButton {
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 0 9px;
+  color: rgba(248, 250, 252, 0.82);
+  background: rgba(16, 18, 23, 0.64);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.resourceDownloadButton:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #f8fafc;
+  background: rgba(28, 31, 38, 0.84);
+}
+
+.resourceDownloadButton:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.resourceCaptionDetail {
+  white-space: nowrap;
+}
+
+.resourceCaptionError {
+  color: #fecaca;
+}
+
+.downloadStatus {
+  width: min(560px, calc(100vw - 48px));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px;
+  color: rgba(248, 250, 252, 0.78);
+  background: rgba(16, 18, 23, 0.62);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+.downloadStatusHeader,
+.downloadStatusMeta {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.downloadStatusHeader span:first-child {
+  color: #f8fafc;
+}
+
+.downloadStatusHeader span:last-child,
+.downloadStatusMeta {
+  color: rgba(248, 250, 252, 0.58);
+}
+
+.downloadStatusMeta {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.downloadStatusHeader span,
+.downloadStatusMeta span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.downloadProgressTrack {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(248, 250, 252, 0.12);
+}
+
+.downloadProgressFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--download-progress, 0%);
+  min-width: 18px;
+  border-radius: inherit;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.downloadProgressFill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(16, 18, 23, 0.24),
+    transparent
+  );
+  animation: downloadPulse 900ms linear infinite;
+}
+
+.downloadProgressFillIndeterminate {
+  width: 42%;
+  min-width: 96px;
+  animation: downloadIndeterminate 1.15s ease-in-out infinite;
 }
 
 .status,
@@ -335,10 +537,6 @@
     display: none;
   }
 
-  .modeControl {
-    display: none;
-  }
-
   .cameraStatus {
     display: none;
   }
@@ -349,14 +547,50 @@
   }
 
   .templateStrip {
-    justify-content: flex-start;
-    overflow-x: auto;
-    padding-bottom: 2px;
+    gap: 8px;
   }
 
   .templateButton {
-    flex: 0 0 auto;
-    width: 64px;
-    height: 86px;
+    height: 104px;
+  }
+
+  .resourceCaption {
+    width: calc(100vw - 24px);
+    font-size: 10px;
+  }
+
+  .resourceCaptionDetail {
+    white-space: normal;
+  }
+
+  .downloadStatus {
+    width: min(560px, calc(100vw - 48px));
+  }
+
+  .downloadStatusHeader,
+  .downloadStatusMeta {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+@keyframes downloadPulse {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes downloadIndeterminate {
+  0% {
+    left: -45%;
+  }
+
+  100% {
+    left: 105%;
   }
 }

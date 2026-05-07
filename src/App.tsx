@@ -1,16 +1,22 @@
-import { type CSSProperties, type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ChangeEvent, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DepthMeshViewer } from './DepthMeshViewer'
 import { detectFaceMotion, getFaceDetector } from './lib/faceTracker'
-import { type GeneratedPhoto, type ProcessProgress, type RenderMode, processPhoto } from './lib/processPhoto'
+import {
+  type GeneratedPhoto,
+  type PhotoResourceStatus,
+  type ProcessProgress,
+  type ResourceDownloadProgress,
+  type RuntimeBackend,
+  getPhotoResourceStatus,
+  getPreferredResourceRuntime,
+  preloadPhotoResources,
+  processPhoto,
+} from './lib/processPhoto'
 import './App.css'
 
 type MotionVector = {
   x: number
   y: number
-}
-
-type PermissionRequester = {
-  requestPermission?: () => Promise<PermissionState>
 }
 
 type ViewControlMode = 'manual' | 'camera'
@@ -34,11 +40,6 @@ const CONTROL_MODE_LABELS: Record<ViewControlMode, string> = {
   manual: 'Manual',
   camera: 'Camera',
 }
-const MODE_LABELS: Record<RenderMode, string> = {
-  auto: 'LDI fallback',
-  mesh: 'Mesh',
-}
-const RENDER_MODES: RenderMode[] = ['mesh', 'auto']
 const TEMPLATE_IMAGES: TemplateImage[] = [
   {
     id: 'royal-cat',
@@ -66,10 +67,14 @@ function App() {
   const [motion, setMotion] = useState<MotionVector>({ x: 0, y: 0 })
   const [progress, setProgress] = useState<ProcessProgress | null>(null)
   const [error, setError] = useState('')
-  const [gyroEnabled, setGyroEnabled] = useState(false)
-  const [gyroDenied, setGyroDenied] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const [resourceRuntime, setResourceRuntime] = useState<RuntimeBackend>(() => getPreferredResourceRuntime())
+  const [resourceStatus, setResourceStatus] = useState<PhotoResourceStatus | null>(null)
+  const [resourceChecking, setResourceChecking] = useState(false)
+  const [resourceProgress, setResourceProgress] = useState<ResourceDownloadProgress | null>(null)
+  const [resourceError, setResourceError] = useState('')
+  const [downloadElapsedMs, setDownloadElapsedMs] = useState(0)
   const [parallaxStrength, setParallaxStrength] = useState(1.55)
-  const [renderMode, setRenderMode] = useState<RenderMode>('mesh')
   const [viewControlMode, setViewControlMode] = useState<ViewControlMode>('manual')
   const [cameraDevices, setCameraDevices] = useState<CameraDeviceChoice[]>([])
   const [selectedCameraId, setSelectedCameraId] = useState('')
@@ -77,20 +82,11 @@ function App() {
   const [cameraError, setCameraError] = useState('')
   const urlsRef = useRef<string[]>([])
   const jobRef = useRef(0)
-  const sourceFileRef = useRef<File | null>(null)
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null)
   const cameraStreamRef = useRef<MediaStream | null>(null)
   const cameraFrameRef = useRef<number | null>(null)
   const cameraMotionRef = useRef<MotionVector>({ x: 0, y: 0 })
   const cameraStatusRef = useRef<CameraStatus>('idle')
-
-  const canAskForGyro = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return false
-    }
-
-    return 'DeviceOrientationEvent' in window
-  }, [])
 
   const hasCameraSupport = useMemo(() => {
     if (typeof navigator === 'undefined') {
@@ -99,6 +95,8 @@ function App() {
 
     return Boolean(navigator.mediaDevices?.getUserMedia)
   }, [])
+  const browserSupportNotice = useMemo(() => getBrowserSupportNotice(), [])
+  const canProcessPhoto = !browserSupportNotice
 
   const revokeGeneratedUrls = useCallback(() => {
     for (const url of urlsRef.current) {
@@ -107,6 +105,24 @@ function App() {
 
     urlsRef.current = []
   }, [])
+
+  const refreshResourceStatus = useCallback(async (runtime: RuntimeBackend = resourceRuntime) => {
+    if (!canProcessPhoto) {
+      return
+    }
+
+    setResourceChecking(true)
+
+    try {
+      const nextStatus = await getPhotoResourceStatus(runtime)
+      setResourceStatus(nextStatus)
+      setResourceError('')
+    } catch {
+      setResourceError('Could not read resource cache status.')
+    } finally {
+      setResourceChecking(false)
+    }
+  }, [canProcessPhoto, resourceRuntime])
 
   const refreshCameraDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) {
@@ -161,6 +177,32 @@ function App() {
   }, [])
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshResourceStatus()
+    }, 0)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [refreshResourceStatus])
+
+  useEffect(() => {
+    const downloading = Boolean(resourceProgress || (progress?.stage === 'loading-model' && !resourceStatus?.allCached))
+
+    if (!downloading) {
+      return
+    }
+
+    const timer = window.setInterval(() => {
+      setDownloadElapsedMs((current) => current + 500)
+    }, 500)
+
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [progress, resourceProgress, resourceStatus])
+
+  useEffect(() => {
     if (!hasCameraSupport) {
       return
     }
@@ -180,28 +222,6 @@ function App() {
       navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange)
     }
   }, [hasCameraSupport, refreshCameraDevices])
-
-  useEffect(() => {
-    if (!gyroEnabled || viewControlMode !== 'manual') {
-      return
-    }
-
-    const handleOrientation = (event: DeviceOrientationEvent) => {
-      const gamma = event.gamma ?? 0
-      const beta = event.beta ?? 0
-
-      setMotion({
-        x: clamp(gamma / 24, -1, 1),
-        y: clamp(beta / 32, -1, 1),
-      })
-    }
-
-    window.addEventListener('deviceorientation', handleOrientation, true)
-
-    return () => {
-      window.removeEventListener('deviceorientation', handleOrientation, true)
-    }
-  }, [gyroEnabled, viewControlMode])
 
   useEffect(() => {
     return () => {
@@ -308,12 +328,16 @@ function App() {
     viewControlMode,
   ])
 
-  const setImageFile = async (file: File | null, mode: RenderMode = renderMode) => {
+  const setImageFile = async (file: File | null) => {
     if (!file || !file.type.startsWith('image/')) {
       return
     }
 
-    sourceFileRef.current = file
+    if (browserSupportNotice) {
+      setError(browserSupportNotice)
+      return
+    }
+
     const job = jobRef.current + 1
     jobRef.current = job
     revokeGeneratedUrls()
@@ -321,18 +345,20 @@ function App() {
     setError('')
     setImageName(file.name)
     setMotion({ x: 0, y: 0 })
-    setProgress({ stage: 'loading-model', label: 'Loading Depth Anything V2 Large' })
+    setDownloadElapsedMs(0)
+    setProgress({
+      stage: 'loading-model',
+      label: resourceStatus?.allCached ? 'Loading Depth Anything V2 Large' : 'Downloading model resources',
+      loaded: resourceStatus?.cachedBytes,
+      total: resourceStatus?.totalBytes,
+    })
 
     try {
-      const generatedPhoto = await processPhoto(
-        file,
-        (nextProgress) => {
-          if (jobRef.current === job) {
-            setProgress(nextProgress)
-          }
-        },
-        { mode },
-      )
+      const generatedPhoto = await processPhoto(file, (nextProgress) => {
+        if (jobRef.current === job) {
+          setProgress(nextProgress)
+        }
+      })
 
       if (jobRef.current !== job) {
         URL.revokeObjectURL(generatedPhoto.sourceUrl)
@@ -347,19 +373,96 @@ function App() {
       urlsRef.current = [generatedPhoto.sourceUrl, ...generatedPhoto.layers.map((layer) => layer.url)]
       setPhoto(generatedPhoto)
       setProgress(null)
+      setDownloadElapsedMs(0)
     } catch (caught) {
       if (jobRef.current !== job) {
         return
       }
 
       setProgress(null)
-      setError(caught instanceof Error ? caught.message : 'Processing failed.')
+      setDownloadElapsedMs(0)
+      setError(getProcessingErrorMessage(caught))
+      void refreshResourceStatus()
     }
   }
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    void setImageFile(event.target.files?.[0] ?? null, renderMode)
+    void setImageFile(event.target.files?.[0] ?? null)
     event.target.value = ''
+  }
+
+  const handleUploadDragEnter = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault()
+
+    if (canProcessPhoto && !progress && !resourceProgress) {
+      setDragActive(true)
+    }
+  }
+
+  const handleUploadDragOver = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault()
+
+    if (canProcessPhoto && !progress && !resourceProgress) {
+      event.dataTransfer.dropEffect = 'copy'
+      setDragActive(true)
+    }
+  }
+
+  const handleUploadDragLeave = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault()
+    const nextTarget = event.relatedTarget
+
+    if (!nextTarget || !event.currentTarget.contains(nextTarget as Node)) {
+      setDragActive(false)
+    }
+  }
+
+  const handleUploadDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault()
+    setDragActive(false)
+
+    if (!canProcessPhoto || progress || resourceProgress) {
+      return
+    }
+
+    const file = findImageFile(event.dataTransfer.files)
+
+    if (!file) {
+      setError('Please drop an image file.')
+      return
+    }
+
+    void setImageFile(file)
+  }
+
+  const handleResourceDownload = async () => {
+    if (!canProcessPhoto || progress || resourceProgress || resourceStatus?.allCached) {
+      return
+    }
+
+    setResourceError('')
+    setDownloadElapsedMs(0)
+    setResourceProgress({
+      label: 'Preparing depth model download',
+      runtime: resourceRuntime,
+      loaded: resourceStatus?.cachedBytes,
+      total: resourceStatus?.totalBytes,
+    })
+
+    try {
+      const runtime = await preloadPhotoResources((nextProgress) => {
+        setResourceProgress(nextProgress)
+      })
+
+      setResourceRuntime(runtime)
+      setResourceProgress(null)
+      setDownloadElapsedMs(0)
+      await refreshResourceStatus(runtime)
+    } catch (caught) {
+      setResourceProgress(null)
+      setDownloadElapsedMs(0)
+      setResourceError(getProcessingErrorMessage(caught))
+    }
   }
 
   const handleTemplateClick = async (template: TemplateImage) => {
@@ -374,21 +477,9 @@ function App() {
 
       const blob = await response.blob()
       const file = new File([blob], template.fileName, { type: blob.type || 'image/jpeg' })
-      await setImageFile(file, renderMode)
+      await setImageFile(file)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load template image.')
-    }
-  }
-
-  const handleModeChange = (mode: RenderMode) => {
-    setRenderMode(mode)
-
-    if (photo?.diagnostics.mode === mode) {
-      return
-    }
-
-    if (sourceFileRef.current) {
-      void setImageFile(sourceFileRef.current, mode)
     }
   }
 
@@ -397,9 +488,6 @@ function App() {
     setMotion({ x: 0, y: 0 })
 
     if (mode === 'camera') {
-      setGyroEnabled(false)
-      setGyroDenied(false)
-
       if (!hasCameraSupport) {
         setCameraError('Camera API is unavailable in this browser.')
         setCameraStatusStable('unsupported')
@@ -410,33 +498,8 @@ function App() {
     }
   }
 
-  const requestGyro = async () => {
-    try {
-      const orientationEvent = window.DeviceOrientationEvent as unknown as PermissionRequester | undefined
-      const motionEvent = window.DeviceMotionEvent as unknown as PermissionRequester | undefined
-
-      if (typeof orientationEvent?.requestPermission === 'function') {
-        const result = await orientationEvent.requestPermission()
-
-        if (result !== 'granted') {
-          setGyroDenied(true)
-          return
-        }
-      }
-
-      if (typeof motionEvent?.requestPermission === 'function') {
-        await motionEvent.requestPermission()
-      }
-
-      setGyroDenied(false)
-      setGyroEnabled(true)
-    } catch {
-      setGyroDenied(true)
-    }
-  }
-
   const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
-    if (viewControlMode !== 'manual' || gyroEnabled || !photo) {
+    if (viewControlMode !== 'manual' || !photo) {
       return
     }
 
@@ -451,7 +514,7 @@ function App() {
   }
 
   const resetPointerMotion = () => {
-    if (viewControlMode === 'manual' && !gyroEnabled) {
+    if (viewControlMode === 'manual') {
       setMotion({ x: 0, y: 0 })
     }
   }
@@ -464,8 +527,16 @@ function App() {
     : undefined
 
   const diagnostics = photo?.diagnostics
-  const statusText = progress ? buildProgressText(progress) : null
   const cameraStatusText = buildCameraStatusText(cameraStatus, cameraError)
+  const noticeText = error || browserSupportNotice
+  const activeDownloadProgress = resourceProgress ?? getUploadDownloadProgress(progress, resourceStatus)
+  const uploadBusy = Boolean(progress || resourceProgress)
+  const resourceButtonDisabled = !canProcessPhoto || uploadBusy || Boolean(resourceStatus?.allCached)
+  const resourceSummaryText = buildResourceSummaryText(resourceStatus, resourceChecking, canProcessPhoto)
+  const resourceDetailText = activeDownloadProgress
+    ? buildResourceProgressText(activeDownloadProgress, downloadElapsedMs)
+    : buildResourceDetailText(resourceStatus)
+  const resourceButtonText = resourceStatus?.allCached ? 'Cached' : uploadBusy ? 'Downloading' : 'Download'
 
   return (
     <main className={photo ? 'app appActive' : 'app'} onPointerMove={handlePointerMove} onPointerLeave={resetPointerMotion}>
@@ -480,8 +551,8 @@ function App() {
           <video ref={cameraVideoRef} className="cameraVideo" muted playsInline />
 
           <div className="toolbar">
-            <label className="uploadButton">
-              <input type="file" accept="image/*" onChange={handleFileChange} />
+            <label className={canProcessPhoto ? 'uploadButton' : 'uploadButton uploadButtonDisabled'} aria-disabled={!canProcessPhoto}>
+              <input type="file" accept="image/*" disabled={!canProcessPhoto || uploadBusy} onChange={handleFileChange} />
               <span>{imageName || 'Upload image'}</span>
             </label>
 
@@ -519,10 +590,6 @@ function App() {
                 </label>
                 <span className={`cameraStatus cameraStatus-${cameraStatus}`}>{cameraStatusText}</span>
               </>
-            ) : canAskForGyro ? (
-              <button className="gyroButton" type="button" onClick={requestGyro}>
-                {gyroEnabled ? 'Gyro on' : gyroDenied ? 'Gyro blocked' : 'Gyro'}
-              </button>
             ) : null}
 
             <label className="strengthControl">
@@ -537,78 +604,272 @@ function App() {
               />
             </label>
 
-            <div className="modeControl" aria-label="Render mode">
-              {RENDER_MODES.map((mode) => (
-                <button
-                  key={mode}
-                  className={mode === (photo?.diagnostics.mode ?? renderMode) ? 'modeButton modeButtonActive' : 'modeButton'}
-                  type="button"
-                  onClick={() => handleModeChange(mode)}
-                >
-                  {MODE_LABELS[mode]}
-                </button>
-              ))}
-            </div>
           </div>
 
           {diagnostics ? (
             <div className="methodBadge">
               <span>{shortModelName(diagnostics.modelId)}</span>
-              <span>{MODE_LABELS[diagnostics.mode]}</span>
               <span>{diagnostics.runtime.toUpperCase()}</span>
-              <span>{diagnostics.fallbackUsed ? 'WebGPU fallback' : 'WebGPU path'}</span>
+              <span>{diagnostics.fallbackUsed ? 'WASM fallback' : 'WebGPU path'}</span>
               <span>Three.js depth mesh</span>
-              <span>{diagnostics.inpainting}</span>
             </div>
           ) : null}
         </>
       ) : (
         <section className="uploadOnly" aria-label="Upload image">
-          <label className="uploadDropzone">
-            <input type="file" accept="image/*" onChange={handleFileChange} />
-            <span>Upload image</span>
+          <label
+            className={[
+              'uploadDropzone',
+              dragActive ? 'uploadDropzoneActive' : '',
+              canProcessPhoto && !uploadBusy ? '' : 'uploadDropzoneDisabled',
+            ].filter(Boolean).join(' ')}
+            aria-disabled={!canProcessPhoto || uploadBusy}
+            onDragEnter={handleUploadDragEnter}
+            onDragLeave={handleUploadDragLeave}
+            onDragOver={handleUploadDragOver}
+            onDrop={handleUploadDrop}
+          >
+            <input type="file" accept="image/*" disabled={!canProcessPhoto || uploadBusy} onChange={handleFileChange} />
+            <span className="uploadDropzoneIcon" aria-hidden="true">+</span>
+            <span className="uploadDropzoneCopy">
+              <span className="uploadDropzoneTitle">Upload image</span>
+              <span className="uploadDropzoneHint">Drop a photo here or click to browse</span>
+            </span>
           </label>
 
           {progress ? (
-            <div className="status" role="status">
-              <span>{statusText}</span>
-              {typeof progress.progress === 'number' ? (
-                <span>{Math.round(progress.progress)}%</span>
-              ) : null}
-            </div>
+            activeDownloadProgress ? (
+              <DownloadStatus progress={activeDownloadProgress} elapsedMs={downloadElapsedMs} />
+            ) : (
+              <div className="status" role="status">
+                <span>{buildProgressText(progress)}</span>
+                {typeof progress.progress === 'number' ? (
+                  <span>{Math.round(progress.progress)}%</span>
+                ) : null}
+              </div>
+            )
           ) : null}
 
-          {error ? <p className="error">{error}</p> : null}
+          {noticeText ? <p className="error" role="alert">{noticeText}</p> : null}
 
           {!progress ? (
-            <div className="templateStrip" aria-label="Template images">
-              {TEMPLATE_IMAGES.map((template) => (
-                <button
-                  key={template.id}
-                  className="templateButton"
-                  type="button"
-                  aria-label={template.label}
-                  onClick={() => void handleTemplateClick(template)}
-                >
-                  <img src={template.src} alt="" />
-                </button>
-              ))}
+            <div className="demoGallery" aria-label="Demo images">
+              <span className="demoGalleryTitle">Demo images</span>
+              <div className="templateStrip">
+                {TEMPLATE_IMAGES.map((template) => (
+                  <button
+                    key={template.id}
+                    className="templateButton"
+                    type="button"
+                    disabled={!canProcessPhoto || uploadBusy}
+                    onClick={() => void handleTemplateClick(template)}
+                  >
+                    <img src={template.src} alt="" />
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
+
+          <div className="resourceCaption" aria-live="polite">
+            <div className="resourceCaptionMain">
+              <span>{resourceSummaryText}</span>
+              <button
+                className="resourceDownloadButton"
+                type="button"
+                disabled={resourceButtonDisabled}
+                onClick={() => void handleResourceDownload()}
+              >
+                {resourceButtonText}
+              </button>
+            </div>
+            <div className="resourceCaptionDetail">{resourceDetailText}</div>
+            {resourceError ? <div className="resourceCaptionError">{resourceError}</div> : null}
+          </div>
         </section>
       )}
     </main>
   )
 }
 
+function DownloadStatus({
+  progress,
+  elapsedMs,
+}: {
+  progress: ResourceDownloadProgress
+  elapsedMs: number
+}) {
+  const progressValue = typeof progress.progress === 'number'
+    ? Math.min(Math.max(progress.progress, 0), 100)
+    : getByteProgress(progress)
+  const loaded = progress.loaded ?? 0
+  const total = progress.total ?? 0
+  const hasKnownSize = total > 0
+
+  return (
+    <div className="downloadStatus" role="status">
+      <div className="downloadStatusHeader">
+        <span>Downloading</span>
+        <span>{formatEta(progress, elapsedMs)}</span>
+      </div>
+      <div className="downloadProgressTrack" aria-label="Download progress">
+        <span
+          className={hasKnownSize ? 'downloadProgressFill' : 'downloadProgressFill downloadProgressFillIndeterminate'}
+          style={hasKnownSize ? ({ '--download-progress': `${progressValue}%` } as CSSProperties) : undefined}
+        />
+      </div>
+      <div className="downloadStatusMeta">
+        <span>{hasKnownSize ? `${formatBytes(loaded)} / ${formatBytes(total)}` : 'Preparing download size'}</span>
+        <span>{progress.file ? compactFileName(progress.file) : progress.runtime?.toUpperCase() ?? 'Model resources'}</span>
+      </div>
+    </div>
+  )
+}
+
 function buildProgressText(progress: ProcessProgress): string {
   const runtime = progress.runtime ? ` · ${progress.runtime.toUpperCase()}` : ''
-  const fallback = progress.fallbackUsed ? ' · WebGPU fallback' : ''
+  const fallback = progress.fallbackUsed ? ' · WASM fallback' : ''
   return `${progress.label}${runtime}${fallback}`
 }
 
 function shortModelName(modelId: string): string {
   return modelId.replace('onnx-community/', '')
+}
+
+function findImageFile(files: FileList): File | null {
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      return file
+    }
+  }
+
+  return null
+}
+
+function getUploadDownloadProgress(
+  progress: ProcessProgress | null,
+  status: PhotoResourceStatus | null,
+): ResourceDownloadProgress | null {
+  if (!progress || progress.stage !== 'loading-model' || status?.allCached) {
+    return null
+  }
+
+  return {
+    label: progress.label || 'Downloading model resources',
+    file: progress.file,
+    progress: progress.progress,
+    loaded: progress.loaded ?? status?.cachedBytes,
+    total: progress.total ?? status?.totalBytes,
+    runtime: progress.runtime ?? status?.runtime,
+    fallbackUsed: progress.fallbackUsed,
+  }
+}
+
+function buildResourceSummaryText(
+  status: PhotoResourceStatus | null,
+  checking: boolean,
+  canProcessPhoto: boolean,
+): string {
+  if (!canProcessPhoto) {
+    return 'Resources unavailable in this browser.'
+  }
+
+  if (!status) {
+    return checking ? 'Checking depth model resources...' : 'Depth model resources not checked.'
+  }
+
+  const cacheText = status.allCached
+    ? 'cached'
+    : `${status.cachedFiles}/${status.totalFiles} cached`
+
+  return `Resources: ${shortModelName(status.modelId)} · ${status.label} · ${status.totalFiles} files · ${formatBytes(status.totalBytes)} · ${cacheText}`
+}
+
+function buildResourceDetailText(status: PhotoResourceStatus | null): string {
+  if (!status) {
+    return 'Model files are stored in the browser cache after download.'
+  }
+
+  const fileNames = status.files.map((file) => compactFileName(file.file)).join(', ')
+
+  return `Cache: ${formatBytes(status.cachedBytes)} / ${formatBytes(status.totalBytes)} · Files: ${fileNames}`
+}
+
+function buildResourceProgressText(progress: ResourceDownloadProgress, elapsedMs: number): string {
+  const runtime = progress.runtime ? ` · ${progress.runtime.toUpperCase()}` : ''
+  const fallback = progress.fallbackUsed ? ' · fallback' : ''
+  const size = progress.total ? ` · ${formatBytes(progress.loaded ?? 0)} / ${formatBytes(progress.total)}` : ''
+  const eta = ` · ${formatEta(progress, elapsedMs)}`
+
+  return `${progress.label}${runtime}${fallback}${size}${eta}`
+}
+
+function compactFileName(file: string): string {
+  return file.split('/').at(-1) ?? file
+}
+
+function getByteProgress(progress: ResourceDownloadProgress): number {
+  if (!progress.total || progress.total <= 0) {
+    return 0
+  }
+
+  return Math.min(Math.max(((progress.loaded ?? 0) / progress.total) * 100, 0), 100)
+}
+
+function formatEta(progress: ResourceDownloadProgress, elapsedMs: number): string {
+  const loaded = progress.loaded ?? 0
+  const total = progress.total ?? 0
+
+  if (elapsedMs <= 0 || loaded <= 0 || total <= loaded) {
+    return total > 0 && total <= loaded ? 'Done' : 'ETA calculating'
+  }
+
+  const elapsedSeconds = Math.max(0.25, elapsedMs / 1000)
+  const bytesPerSecond = loaded / elapsedSeconds
+  const remainingSeconds = bytesPerSecond > 0 ? (total - loaded) / bytesPerSecond : 0
+
+  if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
+    return 'ETA calculating'
+  }
+
+  return `ETA ${formatDuration(remainingSeconds)}`
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) {
+    return `${Math.max(1, Math.round(seconds))}s`
+  }
+
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = Math.round(seconds % 60)
+
+  if (minutes < 60) {
+    return remainingSeconds > 0 ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`
+  }
+
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+
+  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return 'size unknown'
+  }
+
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unitIndex = 0
+
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+
+  const digits = value >= 100 || unitIndex === 0 ? 0 : 1
+
+  return `${value.toFixed(digits)} ${units[unitIndex]}`
 }
 
 function buildCameraConstraints(deviceId: string): MediaStreamConstraints {
@@ -670,6 +931,43 @@ function buildCameraStatusText(status: CameraStatus, error: string): string {
     case 'idle':
       return 'Camera off'
   }
+}
+
+function getBrowserSupportNotice(): string {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return 'Photo parallax is unavailable in this environment.'
+  }
+
+  if (typeof WebAssembly === 'undefined') {
+    return 'Photo parallax is not supported because WebAssembly is unavailable.'
+  }
+
+  if (typeof window.createImageBitmap !== 'function') {
+    return 'Photo parallax is not supported because this browser cannot decode images with createImageBitmap.'
+  }
+
+  if (typeof HTMLCanvasElement === 'undefined' || typeof HTMLCanvasElement.prototype.toBlob !== 'function') {
+    return 'Photo parallax is not supported because Canvas image export is unavailable.'
+  }
+
+  const canvas = document.createElement('canvas')
+  const hasWebGl = Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+
+  if (!hasWebGl) {
+    return 'Photo parallax is not supported because WebGL is unavailable. Try a current Chrome, Edge, or Safari with hardware acceleration enabled.'
+  }
+
+  return ''
+}
+
+function getProcessingErrorMessage(value: unknown): string {
+  const message = value instanceof Error ? value.message : ''
+
+  if (/unsupported|not supported|webgpu|wasm|webassembly|webgl|backend|device/i.test(message)) {
+    return 'Photo parallax is not supported on this browser or device. Try a current Chrome, Edge, or Safari with hardware acceleration enabled.'
+  }
+
+  return message || 'Processing failed.'
 }
 
 export default App

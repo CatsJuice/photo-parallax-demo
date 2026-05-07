@@ -34,7 +34,7 @@ export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProp
     return photo.layers.map((layer) => ({
       layer,
       textureUrl: layer.url,
-      geometry: createLayerGeometry(photo, layer, strength),
+      geometry: createLayerGeometry(photo, strength),
     }))
   }, [photo, strength])
 
@@ -85,8 +85,8 @@ export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProp
       const material = new THREE.MeshBasicMaterial({
         map: texture,
         side: THREE.FrontSide,
-        transparent: spec.layer.kind === 'slice',
-        alphaTest: spec.layer.kind === 'slice' ? 0.5 : 0,
+        transparent: false,
+        alphaTest: 0,
         opacity: spec.layer.opacity,
         depthTest: true,
         depthWrite: true,
@@ -159,11 +159,7 @@ export function DepthMeshViewer({ photo, motion, strength }: DepthMeshViewerProp
   return <div className="meshViewer" ref={hostRef} aria-hidden="true" />
 }
 
-function createLayerGeometry(
-  photo: GeneratedPhoto,
-  layer: GeneratedLayer,
-  strength: number,
-): THREE.BufferGeometry {
+function createLayerGeometry(photo: GeneratedPhoto, strength: number): THREE.BufferGeometry {
   const aspect = photo.width / photo.height
   const columns = GRID_COLUMNS
   const rows = Math.max(32, Math.round(columns / aspect))
@@ -172,8 +168,6 @@ function createLayerGeometry(
   const uvs = new Float32Array(vertexCount * 2)
   const indices = new Uint32Array(columns * rows * 6)
   const safeStrength = Number.isFinite(strength) ? strength : 1
-  const fixedDepth = shapeDepth(layer.depthFocus) * MAX_DEPTH * safeStrength
-  const layerZ = layer.kind === 'background' ? fixedDepth * 0.22 - MAX_DEPTH * safeStrength * 0.34 : fixedDepth - MAX_DEPTH * safeStrength * 0.18
   let vertex = 0
   let uv = 0
 
@@ -183,9 +177,7 @@ function createLayerGeometry(
     for (let x = 0; x <= columns; x += 1) {
       const u = x / columns
       const edgeFade = calculateEdgeFade(u, v)
-      const z = layer.kind === 'mesh'
-        ? shapeDepth(sampleDepth(photo.depth.data, photo.depth.width, photo.depth.height, u, v)) * MAX_DEPTH * safeStrength * edgeFade
-        : layerZ * edgeFade
+      const z = shapeDepth(sampleDepth(photo.depth.data, photo.depth.width, photo.depth.height, u, v)) * MAX_DEPTH * safeStrength * edgeFade
 
       positions[vertex] = u - 0.5
       positions[vertex + 1] = 0.5 - v
