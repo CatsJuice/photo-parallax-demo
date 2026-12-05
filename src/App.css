@@ -767,3 +767,31 @@
     left: 105%;
   }
 }
+
+.repoLink {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  color: rgba(248, 250, 252, 0.72);
+  background: rgba(16, 18, 23, 0.64);
+  backdrop-filter: blur(10px);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.repoLink:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #f8fafc;
+  background: rgba(28, 31, 38, 0.84);
+}
+
+.repoLink:focus-visible {
+  outline: 2px solid rgba(248, 250, 252, 0.72);
+  outline-offset: 3px;
+}
