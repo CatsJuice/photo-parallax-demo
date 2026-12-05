@@ -34,8 +34,8 @@ type FaceCandidate = FaceMotion & {
   candidateScore: number
 }
 
-const WASM_ROOT = '/mediapipe/wasm'
-const MODEL_PATH = '/mediapipe/models/blaze_face_short_range.tflite'
+const WASM_ROOT = `${import.meta.env.BASE_URL}mediapipe/wasm`
+const MODEL_PATH = `${import.meta.env.BASE_URL}mediapipe/models/blaze_face_short_range.tflite`
 const FACE_MOTION_GAIN_X = 2.8
 const FACE_MOTION_GAIN_Y = 2.35
 const FACE_DETECTION_MAX_EDGE = 360

@@ -65,19 +65,19 @@ const TEMPLATE_IMAGES: TemplateImage[] = [
   {
     id: 'royal-cat',
     label: 'Royal cat',
-    src: '/templates/royal-cat.jpg',
+    src: `${import.meta.env.BASE_URL}templates/royal-cat.jpg`,
     fileName: 'royal-cat.jpg',
   },
   {
     id: 'royal-rabbit',
     label: 'Royal rabbit',
-    src: '/templates/royal-rabbit.jpg',
+    src: `${import.meta.env.BASE_URL}templates/royal-rabbit.jpg`,
     fileName: 'royal-rabbit.jpg',
   },
   {
     id: 'royal-dog',
     label: 'Royal dog',
-    src: '/templates/royal-dog.jpg',
+    src: `${import.meta.env.BASE_URL}templates/royal-dog.jpg`,
     fileName: 'royal-dog.jpg',
   },
 ]
